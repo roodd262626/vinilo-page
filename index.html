@@ -1,7 +1,10 @@
 <!DOCTYPE html>
+<!-- Vinilo mejorado: persistencia IndexedDB verificada, manejo de errores, búsqueda, aleatorio/repetición, accesibilidad y exportación con aviso de tamaño. -->
 <html lang="es"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#15110d">
+<meta name="description" content="Reproductor musical personal con biblioteca de álbumes, vinilo interactivo y efectos de audio.">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Vinilo – Mi reproductor</title>
@@ -33,6 +36,8 @@ h1{font:600 20px/1 Georgia,serif;letter-spacing:.3px;margin:0}
 @media(min-width:640px){.tabs{min-width:0;order:0}}
 button,.btn,select{font:inherit;color:var(--tx);background:var(--panel);border:1px solid var(--ln);border-radius:999px;padding:7px 14px;cursor:pointer;touch-action:manipulation;min-height:36px;display:inline-flex;align-items:center;justify-content:center;gap:5px}
 button:hover,select:hover,button:active,select:active{border-color:var(--ac)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--ac);outline-offset:3px}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
 button.on{background:var(--ac);border-color:var(--ac);color:var(--bg)}
 :root[data-skin="claude"] button.on,:root:not([data-skin]) button.on{color:#fff}
 @media (prefers-color-scheme:dark){:root:not([data-skin]) button.on{color:#15110d}}
@@ -60,6 +65,9 @@ body.theater .main{grid-template-columns:minmax(0,1.65fr) minmax(260px,1fr)}
 .vid-btns{display:none;gap:8px;flex-wrap:wrap;justify-content:center}
 .vid-btns.show{display:flex}
 .info{width:100%;margin-bottom:10px}
+.list-tools{margin:0 0 9px;align-items:center}
+.list-tools input{min-width:120px}
+.list-tools button{font-size:12px;padding:6px 10px;white-space:nowrap}
 .info h2{margin:0;font:600 22px/1.15 Georgia,serif}
 .info p{margin:3px 0 0;color:var(--mut)}
 ol.tl{list-style:none;margin:0;padding:0;border:1px solid var(--ln);border-radius:14px;background:var(--panel);overflow:hidden}
@@ -124,13 +132,18 @@ body.theater .scene.is-vid{aspect-ratio:16/10;max-width:740px}
    <div class="scene" id="scene"><div class="flip" id="flip3d"><div class="disc" id="disc" title="Tocá para girar el disco"></div><div class="back" id="back"></div></div></div>
    <div class="hint" id="hint"></div>
    <div class="ctl"><button id="prev" type="button">⏮</button><button id="pp" type="button">▶</button><button id="next" type="button">⏭</button>
-    <small id="tc">0:00</small><input type="range" id="seek" min="0" max="1000" value="0"><small id="td">0:00</small></div>
-   <div class="vol-row"><button id="muteBtn" class="vol-btn" type="button" title="Silenciar">🔊</button><input type="range" id="vol" min="0" max="100" value="100"><small id="volVal">100%</small></div>
+    <small id="tc">0:00</small><input type="range" id="seek" min="0" max="1000" value="0" aria-label="Posición de reproducción"><small id="td">0:00</small></div>
+   <div class="vol-row"><button id="muteBtn" class="vol-btn" type="button" title="Silenciar">🔊</button><input type="range" id="vol" min="0" max="100" value="100" aria-label="Volumen"><small id="volVal">100%</small></div>
    <div class="stage-btns"><button id="flip" type="button">Ver como vinilo</button><button id="bassQuick" type="button">🔊 Bass Boost</button></div>
    <div class="vid-btns" id="vidBtns"><button id="theaterBtn" type="button">🎭 Modo teatro</button><button id="fsBtn" type="button">⛶ Pantalla completa</button></div>
   </div>
   <div>
    <div class="info"><h2 id="aName"></h2><p id="aArtist"></p></div>
+   <div class="list-tools" aria-label="Herramientas de lista">
+    <input type="search" id="trackSearch" placeholder="Buscar canción..." aria-label="Buscar canción">
+    <button id="shuffleBtn" type="button" aria-pressed="false">⤨ Aleatorio: no</button>
+    <button id="repeatBtn" type="button" aria-pressed="false">↻ Repetir: no</button>
+   </div>
    <ol class="tl" id="tl"></ol>
   </div>
  </div>
@@ -193,7 +206,7 @@ body.theater .scene.is-vid{aspect-ratio:16/10;max-width:740px}
 <script>
 (function(){
 var $=function(s){return document.querySelector(s)};
-var KEY="vinilo-v1",SKIN_KEY="vinilo-skin-v1",DB_NAME="vinilo-db-v1",STORE="blobs",S,ai=0,ti=-1,vinyl=false,showVid=false,theater=false,drag=null,lastVol=1;
+var KEY="vinilo-v1",SKIN_KEY="vinilo-skin-v1",DB_NAME="vinilo-db-v1",STORE="blobs",S,ai=0,ti=-1,vinyl=false,showVid=false,theater=false,drag=null,lastVol=1,shuffle=false,repeat=false;
 var isIOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
 var au=document.createElement("video");
 au.preload="metadata";
@@ -228,22 +241,24 @@ function openDB(){
    req.onblocked=function(){no(new Error("idb blocked"))};
   }catch(e){no(e)}
  });
+ dbProm=dbProm.catch(function(e){dbProm=null;throw e});
  return dbProm;
 }
 function saveBuffer(id,buf,type,name){
  var rec={buf:buf,type:type||"audio/mpeg",name:name||"pista"};
- memSetBlob(id,rec);
  return openDB().then(function(d){
   return new Promise(function(ok){
+   var settled=false;
+   function finish(value){if(settled)return;settled=true;ok(value)}
    try{
     var tx=d.transaction(STORE,"readwrite");
     tx.objectStore(STORE).put(rec,id);
-    tx.oncomplete=function(){ok(rec)};
-    tx.onerror=function(){ok(rec)};
-    tx.onabort=function(){ok(rec)};
-   }catch(e){ok(rec)}
+    tx.oncomplete=function(){memSetBlob(id,rec);finish(rec)};
+    tx.onerror=function(){finish(null)};
+    tx.onabort=function(){finish(null)};
+   }catch(e){finish(null)}
   });
- }).catch(function(){return rec});
+ }).catch(function(){return null});
 }
 function saveTrackBytes(id,file){
  return Promise.resolve().then(function(){
@@ -345,25 +360,18 @@ function ingestList(list,mode){
      return b.arrayBuffer().then(function(buf){
       return saveBuffer(id,buf,b.type||"audio/mpeg",srcTr.title||"pista");
      }).then(function(rec){
-      var blob=rec?new Blob([rec.buf],{type:rec.type}):b;
       count++;
-      return{
-       title:srcTr.title||"Pista",
-       url:URL.createObjectURL(blob),
-       file:blob,
-       blobId:rec?id:null,
-       local:true,
-       video:!!srcTr.video||/^data:video\//i.test(rawUrl)
-      };
+      if(rec){
+       var blob=new Blob([rec.buf],{type:rec.type});
+       return{title:srcTr.title||"Pista",url:URL.createObjectURL(blob),file:blob,blobId:id,local:true,video:!!srcTr.video||/^data:video\//i.test(rawUrl)};
+      }
+      return{title:srcTr.title||"Pista",url:rawUrl,dataUrl:rawUrl,embedded:true,video:!!srcTr.video||/^data:video\//i.test(rawUrl)};
      });
     }
    }
    count++;
-   return Promise.resolve({
-    title:srcTr.title||"Pista",
-    url:rawUrl,
-    video:!!srcTr.video
-   });
+   var safeUrl=safeMediaUrl(rawUrl);
+   return Promise.resolve({title:srcTr.title||"Pista",url:safeUrl,video:!!srcTr.video});
   })).then(function(cleanTracks){
    return{
     name:srcAlb.name||"Álbum importado",
@@ -400,7 +408,7 @@ function load(){
  var raw=null;
  try{raw=localStorage.getItem(KEY)}catch(e){raw=null}
  if(!raw&&memGetLocal())raw=memGetLocal();
- if(raw){try{S=JSON.parse(raw)}catch(e){S=null}}
+ if(raw){try{S=JSON.parse(raw);if(!Array.isArray(S))S=null;else S=S.filter(function(a){return a&&typeof a==="object"}).map(function(a){return{name:String(a.name||"Álbum"),artist:String(a.artist||"Artista"),cover:typeof a.cover==="string"?a.cover:"",tracks:Array.isArray(a.tracks)?a.tracks.filter(function(t){return t&&typeof t==="object"}).map(function(t){return Object.assign({},t,{title:String(t.title||"Pista")})}):[]}})}catch(e){S=null}}
  if((!S||!S.length)&&emb&&emb.length){
   S=[blank("Mi primer álbum")];
   hydrate(S);
@@ -418,11 +426,12 @@ function save(){
   return{name:a.name,artist:a.artist,cover:a.cover,tracks:a.tracks.map(function(t){
    if(t.blobId)return{title:t.title,blobId:t.blobId,video:!!t.video,url:""};
    if(t.embedded&&t.url)return{title:t.title,dataUrl:t.url,video:!!t.video,url:""};
+   if(t.file&&t.url&&/^blob:/i.test(t.url))return null;
    return{title:t.title,url:t.url,video:!!t.video};
-  })}
+  }).filter(Boolean)};
  }));
  memSetLocal(payload);
- try{localStorage.setItem(KEY,payload)}catch(e){toast("Guardado en sesión (límite de espacio del navegador)")}
+ try{localStorage.setItem(KEY,payload)}catch(e){toast("No hay espacio para guardar los cambios. Exportá una copia HTML para no perderlos.")}
 }
 function toast(m){var t=$("#toast");t.textContent=m;t.className="on";clearTimeout(toast.h);toast.h=setTimeout(function(){t.className=""},3000)}
 function cover(a){if(a.cover)return a.cover;var h=0;for(var i=0;i<a.name.length;i++)h=(h*31+a.name.charCodeAt(i))%360;
@@ -437,6 +446,8 @@ function cover(a){if(a.cover)return a.cover;var h=0;for(var i=0;i<a.name.length;
 function A(){return S[ai]}
 function isVid(t){return!!t&&(t.video||/^data:video\//i.test(t.url)||/\.(mp4|webm|mov|m4v|ogv)(\?|#|$)/i.test(t.url))}
 function fmt(s){if(!isFinite(s))return"0:00";s=Math.floor(s);return Math.floor(s/60)+":"+String(s%60).padStart(2,"0")}
+function safeMediaUrl(value){try{var u=new URL(value,location.href);if(/^(https?:|blob:)/i.test(u.protocol))return value;if(u.protocol==="data:"&&/^data:(audio|video)\//i.test(value))return value;return ""}catch(e){return ""}}
+function revokeTrack(t){if(t&&t.url&&/^blob:/i.test(t.url)){try{URL.revokeObjectURL(t.url)}catch(e){}}}
 
 var favCan=document.createElement("canvas");favCan.width=favCan.height=64;var favCtx=favCan.getContext("2d");
 var favEl=$("#fav"),favAng=0,lastFav=0;
@@ -540,7 +551,7 @@ function ensureFx(c){
   var dlyWet=c.createGain();dlyWet.gain.value=+$("#dlyMix").value;
   var conv=c.createConvolver();conv.buffer=makeImpulse(c,+$("#revDecay").value);
   var revWet=c.createGain();revWet.gain.value=+$("#revMix").value;
-  var master=c.createGain();master.gain.value=(+$("#vol").value)/100;
+  var master=c.createGain();master.gain.value=(+$("#vol").value)/100;au.volume=1;
 
   src.connect(low);low.connect(mid);mid.connect(high);high.connect(comp);
   comp.connect(dry);dry.connect(master);
@@ -612,8 +623,8 @@ function setVol(v){
  $("#vol").value=Math.round(v*100);
  $("#volVal").textContent=Math.round(v*100)+"%";
  $("#muteBtn").textContent=v===0?"🔇":(v<0.5?"🔉":"🔊");
- if(fx)fx.master.gain.value=v;
- au.volume=v;
+ if(fx){fx.master.gain.setTargetAtTime(v,ctx.currentTime,.015);au.volume=1}
+ else au.volume=v;
 }
 $("#vol").oninput=function(){var v=(+this.value)/100;if(v>0)lastVol=v;setVol(v)};
 $("#muteBtn").onclick=function(){var cur=(+$("#vol").value)/100;if(cur>0){lastVol=cur;setVol(0)}else setVol(lastVol||1)};
@@ -621,14 +632,20 @@ $("#muteBtn").onclick=function(){var cur=(+$("#vol").value)/100;if(cur>0){lastVo
 function render(){
  var a=A();
  $("#tabs").innerHTML="";
- S.forEach(function(x,i){var b=document.createElement("button");b.type="button";b.textContent=x.name;if(i===ai)b.className="on";b.onclick=function(){if(i!==ai){ai=i;ti=-1;au.pause();au.removeAttribute("src");setTheater(false);renderAll()}};$("#tabs").appendChild(b)});
- $("#disc").style.backgroundImage='url("'+cover(a).replace(/"/g,"%22")+'")';
+ S.forEach(function(x,i){var b=document.createElement("button");b.type="button";b.textContent=x.name;if(i===ai)b.className="on";b.onclick=function(){if(i!==ai){ai=i;ti=-1;au.pause();au.removeAttribute("src");au.load();setTheater(false);renderAll()}};$("#tabs").appendChild(b)});
+ var art=cover(a);if(!/^data:image\/(?:png|jpeg|webp|gif|svg\+xml);/i.test(art)&&!/^https:\/\//i.test(art))art="";
+ $("#disc").style.backgroundImage=art?'url("'+art.replace(/[\"\\)]/g,"\\$&")+'")':"none";
  $("#aName").textContent=a.name;$("#aArtist").textContent=a.artist;
  var tl=$("#tl");tl.innerHTML="";
  if(!a.tracks.length)tl.innerHTML='<div class="empty">Este álbum está vacío. Tocá «✎ Editar» para importar temas o agregar un link.</div>';
- a.tracks.forEach(function(t,i){var li=document.createElement("li");if(i===ti)li.className="act";
+ var query=(($("#trackSearch")&&$("#trackSearch").value)||"").trim().toLocaleLowerCase();
+ a.tracks.forEach(function(t,i){if(query&&t.title.toLocaleLowerCase().indexOf(query)<0)return;var li=document.createElement("li");if(i===ti)li.className="act";
   li.innerHTML='<span class="n">'+(i===ti&&!au.paused?"♪":i+1)+'</span><b></b>';li.querySelector("b").textContent=(isVid(t)?"🎬 ":"")+t.title+(t.missing?" ⚠":"");
-  li.onclick=function(){play(i)};tl.appendChild(li)});
+  li.setAttribute("role","button");li.setAttribute("tabindex","0");li.setAttribute("aria-current",i===ti?"true":"false");li.onclick=function(){play(i)};li.onkeydown=function(e){if(e.key==="Enter"||e.key===" "){e.preventDefault();play(i)}};tl.appendChild(li)});
+ if(query&&!tl.children.length)tl.innerHTML='<div class="empty">No hay canciones que coincidan con esa búsqueda.</div>';
+ var sb=$("#shuffleBtn"),rb=$("#repeatBtn");
+ if(sb){sb.classList.toggle("on",shuffle);sb.setAttribute("aria-pressed",String(shuffle));sb.textContent=shuffle?"⤨ Aleatorio: sí":"⤨ Aleatorio: no"}
+ if(rb){rb.classList.toggle("on",repeat);rb.textContent=repeat?"↻ Repetir: sí":"↻ Repetir: no";rb.setAttribute("aria-pressed",String(repeat))}
  $("#pp").textContent=au.paused?"▶":"❚❚";
  var ct=A().tracks[ti],cv=ct&&isVid(ct);
  if(!cv&&theater)setTheater(false);
@@ -650,9 +667,10 @@ function play(i){
   return;
  }
  if(!t.url)return toast("Esta pista no tiene audio cargado");
- getCtx();ti=i;au.src=t.url;
+ var playable=safeMediaUrl(t.url);if(!playable)return toast("El enlace de esta pista no es válido");
+ getCtx();ti=i;au.src=playable;
  var p=au.play();
- if(p&&p.catch)p.catch(function(){});
+ if(p&&p.catch)p.catch(function(){toast("El navegador bloqueó la reproducción. Tocá ▶ para volver a intentar.")});
  loadBuf(t);showVid=isVid(t);render();
 }
 function toggle(){var a=A();if(!a.tracks.length)return toast("Agregá canciones primero");
@@ -661,7 +679,7 @@ function toggle(){var a=A();if(!a.tracks.length)return toast("Agregá canciones 
  else au.pause()
 }
 au.onplay=au.onpause=function(){render()};
-au.onended=function(){if(ti<A().tracks.length-1)play(ti+1);else render()};
+au.onended=function(){var tracks=A().tracks;if(!tracks.length)return;if(shuffle&&tracks.length>1){var choices=tracks.map(function(_,i){return i}).filter(function(i){return i!==ti});var next=choices[Math.floor(Math.random()*choices.length)];play(next)}else if(ti<tracks.length-1)play(ti+1);else if(repeat)play(0);else render()};
 au.onerror=function(){if(au.getAttribute("src"))toast("No se pudo reproducir. Revisá el archivo o link.")};
 $("#pp").onclick=toggle;
 $("#prev").onclick=function(){if(au.currentTime>3||ti<=0){au.currentTime=0}else play(ti-1)};
@@ -669,6 +687,11 @@ $("#next").onclick=function(){if(ti<A().tracks.length-1)play(ti+1)};
 $("#flip").onclick=function(){var t=A().tracks[ti];if(isVid(t))showVid=!showVid;else vinyl=!vinyl;render()};
 $("#back").appendChild(au);$("#back").onclick=function(){toggle()};
 $("#seek").oninput=function(){if(au.duration)au.currentTime=this.value/1000*au.duration};
+if($("#trackSearch"))$("#trackSearch").oninput=function(){render()};
+if($("#shuffleBtn"))$("#shuffleBtn").onclick=function(){shuffle=!shuffle;render()};
+if($("#repeatBtn"))$("#repeatBtn").onclick=function(){repeat=!repeat;render()};
+au.addEventListener("loadedmetadata",function(){$("#td").textContent=fmt(au.duration);$("#seek").disabled=!isFinite(au.duration)});
+au.addEventListener("durationchange",function(){$("#td").textContent=fmt(au.duration)});
 
 function loadBuf(t){if(!t||t.buf||t.busy||t.fail)return;var c=getCtx();if(!c||!c.decodeAudioData)return;t.busy=true;
  var p=t.file?t.file.arrayBuffer():fetch(t.url).then(function(r){if(!r.ok)throw 0;return r.arrayBuffer()});
@@ -719,8 +742,8 @@ function renderEd(){var a=A();$("#eName").value=a.name;$("#eArtist").value=a.art
   d.querySelector("span").textContent=(i+1)+". "+t.title+tag;
   d.querySelector("button").onclick=function(){
    var rem=a.tracks[i];
-   if(rem&&rem.blobId)delBlob(rem.blobId);
-   a.tracks.splice(i,1);if(i===ti){au.pause();au.removeAttribute("src");ti=-1}else if(i<ti)ti--;save();renderAll()
+   if(rem&&rem.blobId)delBlob(rem.blobId);revokeTrack(rem);
+   a.tracks.splice(i,1);if(i===ti){au.pause();au.removeAttribute("src");au.load();ti=-1}else if(i<ti)ti--;save();renderAll()
   };c.appendChild(d)})}
 $("#edBtn").onclick=function(){$("#ed").classList.toggle("show");$("#edBtn").classList.toggle("on",$("#ed").classList.contains("show"));if($("#ed").classList.contains("show"))$("#ed").scrollIntoView({behavior:"smooth",block:"nearest"})};
 $("#eName").oninput=function(){A().name=this.value||"Sin nombre";save();render()};
@@ -728,7 +751,7 @@ $("#eArtist").oninput=function(){A().artist=this.value;save();render()};
 $("#newAlb").onclick=function(){S.push(blank());ai=S.length-1;ti=-1;au.pause();au.removeAttribute("src");save();renderAll();$("#eName").select()};
 $("#delAlb").onclick=function(){
  if(!confirm("¿Borrar este álbum?"))return;
- S[ai].tracks.forEach(function(t){if(t.blobId)delBlob(t.blobId)});
+ S[ai].tracks.forEach(function(t){if(t.blobId)delBlob(t.blobId);revokeTrack(t)});
  S.splice(ai,1);if(!S.length)S.push(blank("Mi primer álbum"));ai=0;ti=-1;au.pause();au.removeAttribute("src");save();renderAll()
 };
 $("#eCover").onchange=function(){var f=this.files&&this.files[0];if(!f)return;var r=new FileReader();r.onload=function(){var im=new Image();im.onload=function(){
@@ -753,11 +776,12 @@ function addFiles(fl){
    return{title:f.name.replace(/\.[^.]+$/,""),url:URL.createObjectURL(blob),file:blob,blobId:rec?id:null,local:true,video:v};
   });
  })).then(function(ok){
+  var durable=ok.filter(function(t){return !!t.blobId}).length;
   ok.forEach(function(t){A().tracks.push(t)});
   save();
-  toast(ok.length+(ok.length>1?" canciones copiadas y guardadas":" canción copiada y guardada"));
+  toast(durable===ok.length?ok.length+(ok.length>1?" canciones copiadas y guardadas":" canción copiada y guardada"):durable+" guardadas; "+(ok.length-durable)+" quedan solo en esta sesión. Exportá el HTML para conservarlas.");
   renderAll();
- });
+ }).catch(function(){toast("No se pudieron importar los archivos")});
 }
 $("#tFile").onchange=function(){addFiles(this.files);this.value=""};
 
@@ -790,7 +814,10 @@ function blobToDataUrl(b){
  return new Promise(function(ok,no){var r=new FileReader();r.onload=function(){ok(r.result)};r.onerror=no;r.readAsDataURL(b)});
 }
 $("#exportHtml").onclick=function(){
- toast("Empaquetando canciones dentro del HTML...");
+ var tracks=S.reduce(function(n,a){return n+a.tracks.length},0);
+ var estimate=S.reduce(function(n,a){return n+a.tracks.reduce(function(m,t){return m+(t.file&&t.file.size||0)},0)},0);
+ if(estimate>120*1024*1024&&!confirm("La biblioteca supera aproximadamente 120 MB. El HTML resultante puede ser enorme y consumir mucha memoria. ¿Continuar?"))return;
+ toast("Empaquetando "+tracks+" pistas...");
  Promise.all(S.map(function(a){
   return Promise.all(a.tracks.map(function(t){
    var p=t.file?Promise.resolve(t.file):(t.blobId?getTrackBlob(t.blobId):Promise.resolve(null));
@@ -806,11 +833,11 @@ $("#exportHtml").onclick=function(){
   if(emb)emb.textContent=JSON.stringify(packed).replace(/</g,"\\u003c");
   var blob=new Blob(["<!DOCTYPE html>\n"+doc.outerHTML],{type:"text/html;charset=utf-8"});
   var a=document.createElement("a");
-  a.href=URL.createObjectURL(blob);
+  var exportUrl=URL.createObjectURL(blob);a.href=exportUrl;
   a.download="Vinilo-autonomo.html";
   document.body.appendChild(a);
   a.click();
-  setTimeout(function(){document.body.removeChild(a)},300);
+  setTimeout(function(){document.body.removeChild(a);URL.revokeObjectURL(exportUrl)},1500);
   toast("¡Listo! Bajaste Vinilo-autonomo.html con todo adentro");
  }).catch(function(){toast("No se pudo exportar (archivos muy pesados)")});
 };
@@ -823,6 +850,14 @@ window.addEventListener("drop",function(e){if(!hasF(e))return;e.preventDefault()
  var fl=e.dataTransfer.files;
  if(fl&&fl.length===1&&/\.html?$/i.test(fl[0].name)){importStandaloneHtmlFile(fl[0]);return;}
  addFiles(fl);
+});
+document.addEventListener("keydown",function(e){
+ var tag=(e.target&&e.target.tagName||"").toLowerCase();if(tag==="input"||tag==="textarea"||tag==="select"||e.target.isContentEditable||e.altKey||e.ctrlKey||e.metaKey)return;
+ if(e.code==="Space"){e.preventDefault();toggle()}
+ else if(e.key==="ArrowRight"&&au.duration){au.currentTime=Math.min(au.duration,au.currentTime+5)}
+ else if(e.key==="ArrowLeft"&&au.duration){au.currentTime=Math.max(0,au.currentTime-5)}
+ else if(e.key.toLowerCase()==="n"){if(ti<A().tracks.length-1)play(ti+1)}
+ else if(e.key.toLowerCase()==="p"){if(ti>0)play(ti-1)}
 });
 load();syncFx();renderAll();
 })();
