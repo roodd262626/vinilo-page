@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Vinilo mejorado: persistencia IndexedDB verificada, manejo de errores, búsqueda, aleatorio/repetición, accesibilidad y exportación con aviso de tamaño. -->
+<!-- Vinilo v12 (+visualizador, brazo de tocadiscos, crujido, Media Session, PWA offline) sobre v11: persistencia IndexedDB verificada, importación desde HTML autónomo, búsqueda, aleatorio/repetición, accesibilidad y limpieza de memoria. -->
 <html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="mobile-web-app-capable" content="yes">
@@ -8,6 +8,8 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Vinilo – Mi reproductor</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
 <link id="fav" rel="icon" type="image/png" href="">
 <style>
 :root{--bg:#f3eee6;--panel:#fffaf2;--tx:#2a2018;--mut:#8a7a68;--ac:#c2410c;--ln:#e2d8c8;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
@@ -65,9 +67,9 @@ body.theater .main{grid-template-columns:minmax(0,1.65fr) minmax(260px,1fr)}
 .vid-btns{display:none;gap:8px;flex-wrap:wrap;justify-content:center}
 .vid-btns.show{display:flex}
 .info{width:100%;margin-bottom:10px}
-.list-tools{margin:0 0 9px;align-items:center}
-.list-tools input{min-width:120px}
-.list-tools button{font-size:12px;padding:6px 10px;white-space:nowrap}
+.list-tools{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 9px;align-items:center}
+.list-tools input{flex:1;min-width:130px;font:15px/1.3 inherit;color:var(--tx);background:var(--panel);border:1px solid var(--ln);border-radius:999px;padding:6px 12px}
+.list-tools button{font-size:12px;padding:6px 11px;white-space:nowrap}
 .info h2{margin:0;font:600 22px/1.15 Georgia,serif}
 .info p{margin:3px 0 0;color:var(--mut)}
 ol.tl{list-style:none;margin:0;padding:0;border:1px solid var(--ln);border-radius:14px;background:var(--panel);overflow:hidden}
@@ -109,6 +111,11 @@ body.theater .scene.is-vid{aspect-ratio:16/10;max-width:740px}
 #drop.on{display:flex}
 #toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--tx);color:var(--bg);padding:9px 16px;border-radius:999px;font-size:13px;opacity:0;pointer-events:none;transition:opacity .3s;max-width:90vw;z-index:30;text-align:center}
 #toast.on{opacity:1}
+.scene{position:relative}.fxrow{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}.fxrow button[aria-pressed="true"]{background:var(--ac);border-color:var(--ac);color:var(--bg)}
+#viz{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2}
+.arm{position:absolute;left:96%;top:-1%;width:2.6%;height:80%;border-radius:3px;background:linear-gradient(90deg,#8a8a8a,#eee,#7c7c7c);transform-origin:50% 0;transform:translateX(-50%);transition:transform .9s cubic-bezier(.4,.1,.2,1),opacity .5s;opacity:0;pointer-events:none;z-index:3;filter:drop-shadow(2px 4px 4px rgba(0,0,0,.45))}
+.arm::before{content:"";position:absolute;left:50%;top:-5%;width:380%;aspect-ratio:1;border-radius:50%;transform:translateX(-50%);background:radial-gradient(#e6e6e6 35%,#6a6a6a)}
+.arm::after{content:"";position:absolute;left:-70%;bottom:-2%;width:240%;height:6%;border-radius:2px;background:#d0d0d0}
 </style></head><body>
 <div class="wrap">
  <div class="top">
@@ -129,9 +136,10 @@ body.theater .scene.is-vid{aspect-ratio:16/10;max-width:740px}
  </div>
  <div class="main">
   <div class="stage">
-   <div class="scene" id="scene"><div class="flip" id="flip3d"><div class="disc" id="disc" title="Tocá para girar el disco"></div><div class="back" id="back"></div></div></div>
+   <div class="scene" id="scene"><div class="flip" id="flip3d"><div class="disc" id="disc" title="Tocá para girar el disco"></div><div class="back" id="back"></div></div><canvas id="viz"></canvas><div class="arm" id="arm"></div></div>
    <div class="hint" id="hint"></div>
-   <div class="ctl"><button id="prev" type="button">⏮</button><button id="pp" type="button">▶</button><button id="next" type="button">⏭</button>
+   <div class="fxrow"><button id="vizBtn" type="button" aria-pressed="true">📊 Visualizador</button><button id="crkBtn" type="button" aria-pressed="false">📻 Crujido</button></div>
+   <div class="ctl"><button id="prev" type="button" title="Anterior">⏮</button><button id="pp" type="button" title="Reproducir o pausar">▶</button><button id="next" type="button" title="Siguiente">⏭</button>
     <small id="tc">0:00</small><input type="range" id="seek" min="0" max="1000" value="0" aria-label="Posición de reproducción"><small id="td">0:00</small></div>
    <div class="vol-row"><button id="muteBtn" class="vol-btn" type="button" title="Silenciar">🔊</button><input type="range" id="vol" min="0" max="100" value="100" aria-label="Volumen"><small id="volVal">100%</small></div>
    <div class="stage-btns"><button id="flip" type="button">Ver como vinilo</button><button id="bassQuick" type="button">🔊 Bass Boost</button></div>
@@ -197,7 +205,7 @@ body.theater .scene.is-vid{aspect-ratio:16/10;max-width:740px}
   <div id="eTr"></div>
   <div class="row"><input type="text" id="tName" placeholder="Título"><input type="text" id="tUrl" placeholder="Link directo a audio o video (…mp3 / …mp4)"><button id="addT" type="button">Agregar</button></div>
   <div class="row"><label class="btn">📁 Importar audio o video<input type="file" id="tFile" accept="audio/*,video/*" multiple hidden></label><label class="btn">📥 Importar desde HTML autónomo<input type="file" id="impHtml" accept=".html,text/html" hidden></label><button id="exportHtml" type="button">💾 Exportar reproductor autónomo (.html)</button></div>
-  <p class="note">Podés importar canciones desde un .html autónomo (o incluso abrirlo directo) y se copian al almacenamiento de esta página en GitHub (IndexedDB) para usarlas acá sin depender del archivo.</p>
+  <p class="note">Podés importar canciones desde un .html autónomo (o incluso abrirlo directo) y se copian al almacenamiento del navegador (IndexedDB) para usarlas sin depender del archivo.</p>
  </div>
 </div>
 <div id="drop">Soltá tus canciones o videos acá</div>
@@ -206,7 +214,7 @@ body.theater .scene.is-vid{aspect-ratio:16/10;max-width:740px}
 <script>
 (function(){
 var $=function(s){return document.querySelector(s)};
-var KEY="vinilo-v1",SKIN_KEY="vinilo-skin-v1",DB_NAME="vinilo-db-v1",STORE="blobs",S,ai=0,ti=-1,vinyl=false,showVid=false,theater=false,drag=null,lastVol=1,shuffle=false,repeat=false;
+var KEY="vinilo-v1",SKIN_KEY="vinilo-skin-v1",DB_NAME="vinilo-db-v1",STORE="blobs",S,ai=0,ti=-1,vinyl=false,showVid=false,theater=false,drag=null,lastVol=1,shuffle=false,repeat=false,playToken=0;
 var isIOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
 var au=document.createElement("video");
 au.preload="metadata";
@@ -236,7 +244,12 @@ function openDB(){
     var d=req.result;
     if(!d.objectStoreNames.contains(STORE))d.createObjectStore(STORE);
    };
-   req.onsuccess=function(){ok(req.result)};
+   req.onsuccess=function(){
+    var db=req.result;
+    db.onclose=function(){dbProm=null};
+    db.onversionchange=function(){db.close();dbProm=null};
+    ok(db);
+   };
    req.onerror=function(){no(req.error||new Error("idb err"))};
    req.onblocked=function(){no(new Error("idb blocked"))};
   }catch(e){no(e)}
@@ -557,8 +570,8 @@ function ensureFx(c){
   comp.connect(dry);dry.connect(master);
   comp.connect(dly);dly.connect(dlyFb);dlyFb.connect(dly);dly.connect(dlyWet);dlyWet.connect(master);
   comp.connect(conv);conv.connect(revWet);revWet.connect(master);
-  master.connect(c.destination);
-  fx={src:src,low:low,mid:mid,high:high,comp:comp,dry:dry,dly:dly,dlyFb:dlyFb,dlyWet:dlyWet,conv:conv,revWet:revWet,master:master};
+  master.connect(c.destination);var an=c.createAnalyser();an.fftSize=128;an.smoothingTimeConstant=.82;master.connect(an);
+  fx={src:src,low:low,mid:mid,high:high,comp:comp,dry:dry,dly:dly,dlyFb:dlyFb,dlyWet:dlyWet,conv:conv,revWet:revWet,master:master,an:an};
   return fx;
  }catch(e){
   fxBroken=true;
@@ -623,16 +636,28 @@ function setVol(v){
  $("#vol").value=Math.round(v*100);
  $("#volVal").textContent=Math.round(v*100)+"%";
  $("#muteBtn").textContent=v===0?"🔇":(v<0.5?"🔉":"🔊");
- if(fx){fx.master.gain.setTargetAtTime(v,ctx.currentTime,.015);au.volume=1}
+ if(fx&&ctx){fx.master.gain.setTargetAtTime(v,ctx.currentTime,.015);au.volume=1}
  else au.volume=v;
 }
 $("#vol").oninput=function(){var v=(+this.value)/100;if(v>0)lastVol=v;setVol(v)};
 $("#muteBtn").onclick=function(){var cur=(+$("#vol").value)/100;if(cur>0){lastVol=cur;setVol(0)}else setVol(lastVol||1)};
 
+function pickNextIndex(tracks,current,allowWrap){
+ if(!tracks.length)return -1;
+ if(shuffle&&tracks.length>1){
+  var choices=[];
+  for(var i=0;i<tracks.length;i++)if(i!==current)choices.push(i);
+  return choices[Math.floor(Math.random()*choices.length)];
+ }
+ if(current<tracks.length-1)return current+1;
+ if(allowWrap&&repeat)return 0;
+ return -1;
+}
+
 function render(){
  var a=A();
  $("#tabs").innerHTML="";
- S.forEach(function(x,i){var b=document.createElement("button");b.type="button";b.textContent=x.name;if(i===ai)b.className="on";b.onclick=function(){if(i!==ai){ai=i;ti=-1;au.pause();au.removeAttribute("src");au.load();setTheater(false);renderAll()}};$("#tabs").appendChild(b)});
+ S.forEach(function(x,i){var b=document.createElement("button");b.type="button";b.textContent=x.name;if(i===ai)b.className="on";b.onclick=function(){if(i!==ai){ai=i;ti=-1;playToken++;au.pause();au.removeAttribute("src");au.load();setTheater(false);renderAll()}};$("#tabs").appendChild(b)});
  var art=cover(a);if(!/^data:image\/(?:png|jpeg|webp|gif|svg\+xml);/i.test(art)&&!/^https:\/\//i.test(art))art="";
  $("#disc").style.backgroundImage=art?'url("'+art.replace(/[\"\\)]/g,"\\$&")+'")':"none";
  $("#aName").textContent=a.name;$("#aArtist").textContent=a.artist;
@@ -659,9 +684,12 @@ function render(){
 function renderAll(){render();renderEd()}
 function play(i){
  var a=A(),t=a.tracks[i];if(!t)return;
+ var tok=++playToken;
  if(!t.url&&t.blobId){
   getTrackBlob(t.blobId).then(function(b){
+   if(tok!==playToken)return;
    if(!b){t.missing=true;render();renderEd();return toast("Esa pista no se había copiado (abrila de nuevo o usá Exportar .html)")}
+   revokeTrack(t);
    t.file=b;t.url=URL.createObjectURL(b);t.missing=false;play(i);
   });
   return;
@@ -679,11 +707,11 @@ function toggle(){var a=A();if(!a.tracks.length)return toast("Agregá canciones 
  else au.pause()
 }
 au.onplay=au.onpause=function(){render()};
-au.onended=function(){var tracks=A().tracks;if(!tracks.length)return;if(shuffle&&tracks.length>1){var choices=tracks.map(function(_,i){return i}).filter(function(i){return i!==ti});var next=choices[Math.floor(Math.random()*choices.length)];play(next)}else if(ti<tracks.length-1)play(ti+1);else if(repeat)play(0);else render()};
+au.onended=function(){var tracks=A().tracks;if(!tracks.length)return;var nxt=pickNextIndex(tracks,ti,true);if(nxt>=0)play(nxt);else render()};
 au.onerror=function(){if(au.getAttribute("src"))toast("No se pudo reproducir. Revisá el archivo o link.")};
 $("#pp").onclick=toggle;
 $("#prev").onclick=function(){if(au.currentTime>3||ti<=0){au.currentTime=0}else play(ti-1)};
-$("#next").onclick=function(){if(ti<A().tracks.length-1)play(ti+1)};
+$("#next").onclick=function(){var tracks=A().tracks;var nxt=pickNextIndex(tracks,ti,false);if(nxt>=0)play(nxt)};
 $("#flip").onclick=function(){var t=A().tracks[ti];if(isVid(t))showVid=!showVid;else vinyl=!vinyl;render()};
 $("#back").appendChild(au);$("#back").onclick=function(){toggle()};
 $("#seek").oninput=function(){if(au.duration)au.currentTime=this.value/1000*au.duration};
@@ -743,16 +771,16 @@ function renderEd(){var a=A();$("#eName").value=a.name;$("#eArtist").value=a.art
   d.querySelector("button").onclick=function(){
    var rem=a.tracks[i];
    if(rem&&rem.blobId)delBlob(rem.blobId);revokeTrack(rem);
-   a.tracks.splice(i,1);if(i===ti){au.pause();au.removeAttribute("src");au.load();ti=-1}else if(i<ti)ti--;save();renderAll()
+   a.tracks.splice(i,1);if(i===ti){playToken++;au.pause();au.removeAttribute("src");au.load();ti=-1}else if(i<ti)ti--;save();renderAll()
   };c.appendChild(d)})}
 $("#edBtn").onclick=function(){$("#ed").classList.toggle("show");$("#edBtn").classList.toggle("on",$("#ed").classList.contains("show"));if($("#ed").classList.contains("show"))$("#ed").scrollIntoView({behavior:"smooth",block:"nearest"})};
 $("#eName").oninput=function(){A().name=this.value||"Sin nombre";save();render()};
 $("#eArtist").oninput=function(){A().artist=this.value;save();render()};
-$("#newAlb").onclick=function(){S.push(blank());ai=S.length-1;ti=-1;au.pause();au.removeAttribute("src");save();renderAll();$("#eName").select()};
+$("#newAlb").onclick=function(){S.push(blank());ai=S.length-1;ti=-1;playToken++;au.pause();au.removeAttribute("src");save();renderAll();$("#eName").select()};
 $("#delAlb").onclick=function(){
  if(!confirm("¿Borrar este álbum?"))return;
  S[ai].tracks.forEach(function(t){if(t.blobId)delBlob(t.blobId);revokeTrack(t)});
- S.splice(ai,1);if(!S.length)S.push(blank("Mi primer álbum"));ai=0;ti=-1;au.pause();au.removeAttribute("src");save();renderAll()
+ S.splice(ai,1);if(!S.length)S.push(blank("Mi primer álbum"));ai=0;ti=-1;playToken++;au.pause();au.removeAttribute("src");save();renderAll()
 };
 $("#eCover").onchange=function(){var f=this.files&&this.files[0];if(!f)return;var r=new FileReader();r.onload=function(){var im=new Image();im.onload=function(){
  var s=Math.min(im.width,im.height),c=document.createElement("canvas");c.width=c.height=Math.min(700,s);
@@ -856,9 +884,44 @@ document.addEventListener("keydown",function(e){
  if(e.code==="Space"){e.preventDefault();toggle()}
  else if(e.key==="ArrowRight"&&au.duration){au.currentTime=Math.min(au.duration,au.currentTime+5)}
  else if(e.key==="ArrowLeft"&&au.duration){au.currentTime=Math.max(0,au.currentTime-5)}
- else if(e.key.toLowerCase()==="n"){if(ti<A().tracks.length-1)play(ti+1)}
+ else if(e.key.toLowerCase()==="n"){var nxt=pickNextIndex(A().tracks,ti,false);if(nxt>=0)play(nxt)}
  else if(e.key.toLowerCase()==="p"){if(ti>0)play(ti-1)}
 });
 load();syncFx();renderAll();
+
+// ===== v12: visualizador + brazo + crujido + Media Session + PWA =====
+var vz=$("#viz"),vx=vz.getContext("2d"),arm=$("#arm"),vb=null,vOn=true,vcol="#f97316",vf=0,armA=-1,crk=null,crkOn=false;
+try{vOn=localStorage.getItem("vinilo-viz")!=="0";crkOn=localStorage.getItem("vinilo-crk")==="1"}catch(e){}
+function pr(b,v){b.setAttribute("aria-pressed",v?"true":"false")}
+pr($("#vizBtn"),vOn);pr($("#crkBtn"),crkOn);
+$("#vizBtn").onclick=function(){vOn=!vOn;pr(this,vOn);try{localStorage.setItem("vinilo-viz",vOn?"1":"0")}catch(e){}};
+(function vzl(){requestAnimationFrame(vzl);
+ var vid=$("#flip3d").classList.contains("vid"),show=vinyl&&!vid,playing=!au.paused;
+ var ang=show&&playing?14+(au.duration?au.currentTime/au.duration:0)*14:0;
+ if(Math.abs(ang-armA)>.25){armA=ang;arm.style.transform="translateX(-50%) rotate("+ang+"deg)"}
+ arm.style.opacity=show?1:0;
+ var W=vz.clientWidth;if(!W)return;var d=window.devicePixelRatio||1,P=Math.round(W*d);if(vz.width!==P)vz.width=vz.height=P;
+ vx.clearRect(0,0,P,P);if(!(vOn&&show&&playing&&fx&&fx.an))return;
+ if(!(vf++%90)){vcol=getComputedStyle(document.documentElement).getPropertyValue("--ac").trim()||vcol}
+ if(!vb)vb=new Uint8Array(fx.an.frequencyBinCount);fx.an.getByteFrequencyData(vb);
+ var c=P/2,N=56,r0=c*.9,mx=c*.085;vx.strokeStyle=vcol;vx.lineWidth=Math.max(2,c*.015);vx.lineCap="round";vx.globalAlpha=.9;vx.beginPath();
+ for(var i=0;i<N;i++){var k=i<N/2?i:N-1-i,v=vb[1+((k*1.1)|0)]/255,a=i/N*6.2832-1.5708,l=mx*(.12+v*.88);
+  vx.moveTo(c+Math.cos(a)*r0,c+Math.sin(a)*r0);vx.lineTo(c+Math.cos(a)*(r0+l),c+Math.sin(a)*(r0+l))}
+ vx.stroke()})();
+function crkSync(){var c=getCtx();if(!c)return;
+ if(!crk){var n=c.sampleRate*3,b=c.createBuffer(1,n,c.sampleRate),d=b.getChannelData(0),p=0;
+  for(var i=0;i<n;i++){d[i]=(Math.random()*2-1)*.012+p;if(Math.random()<.0007)p=(Math.random()<.5?-1:1)*(.15+Math.random()*.5);p*=.55}
+  var s=c.createBufferSource();s.buffer=b;s.loop=true;crk=c.createGain();crk.gain.value=0;s.connect(crk);crk.connect(c.destination);s.start()}
+ crk.gain.setTargetAtTime(crkOn&&!au.paused?.45:0,c.currentTime,.15)}
+$("#crkBtn").onclick=function(){crkOn=!crkOn;pr(this,crkOn);try{localStorage.setItem("vinilo-crk",crkOn?"1":"0")}catch(e){}crkSync()};
+au.addEventListener("play",function(){if(crkOn||crk)crkSync()});au.addEventListener("pause",function(){if(crk)crkSync()});
+if("mediaSession" in navigator){var ms=navigator.mediaSession;
+ function msMeta(){try{var a=A(),t=a.tracks[ti];if(!t)return;ms.metadata=new MediaMetadata({title:t.title,artist:a.artist,album:a.name,artwork:[{src:cover(a),sizes:"512x512"}]})}catch(e){}}
+ au.addEventListener("play",msMeta);au.addEventListener("loadedmetadata",msMeta);
+ au.addEventListener("timeupdate",function(){try{if(isFinite(au.duration))ms.setPositionState({duration:au.duration,position:Math.min(au.currentTime,au.duration),playbackRate:1})}catch(e){}});
+ var H={play:function(){au.play()},pause:function(){au.pause()},previoustrack:function(){$("#prev").click()},nexttrack:function(){$("#next").click()},
+  seekto:function(d){au.currentTime=d.seekTime},seekbackward:function(){au.currentTime=Math.max(0,au.currentTime-10)},seekforward:function(){au.currentTime=Math.min(au.duration||1e9,au.currentTime+10)}};
+ for(var k in H){try{ms.setActionHandler(k,H[k])}catch(e){}}}
+if("serviceWorker" in navigator&&/^https?:$/.test(location.protocol)){navigator.serviceWorker.register("sw.js").catch(function(){})}
 })();
 </script></body></html>
